@@ -72,7 +72,7 @@
   </style>
 
   <!-- style.css loaded non-render-blocking (preload + swap), same as blutbild.html. -->
-  <link rel="preload" href="style.css" as="style" onload="this.onload=null;this.rel='stylesheet';window.__onAppStylesReady && window.__onAppStylesReady();">
+  <link rel="preload" href="style.css" as="style" onload="this.onload=null;this.rel='stylesheet';window.__appStylesReady=true;window.__onAppStylesReady && window.__onAppStylesReady();">
   <noscript>
     <link rel="stylesheet" href="style.css">
     <style>#boot-loader { display: none !important; }</style>
@@ -102,6 +102,16 @@
         if (!el) return;
         el.classList.add('boot-loader-hidden');
         setTimeout(function () { el.remove(); }, 300);
+      }
+      // style.css can finish loading BEFORE this script runs (served instantly
+      // from the service worker cache while the parser is still blocked on
+      // the config scripts in <head>) — its onload then found no handler and
+      // the loader stayed up until the 5 s safety net. The onload therefore
+      // also sets a flag: already loaded → remove the loader right away.
+      if (window.__appStylesReady) {
+        var bootEl = document.getElementById('boot-loader');
+        if (bootEl) bootEl.remove();
+        return;
       }
       window.__onAppStylesReady = hideBootLoader;
       setTimeout(hideBootLoader, 5000);

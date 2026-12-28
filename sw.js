@@ -19,7 +19,7 @@
 // Versioning: `npm run bump` changes APP_VERSION here AND "version" in
 // manifest.json; `npm run check` verifies both and the precache list.
 
-const APP_VERSION = '7.0.0';
+const APP_VERSION = '7.0.1';
 // Only caches with this prefix belong to this app — other apps on the same
 // origin (e.g. on the same GitHub Pages host) keep theirs.
 const CACHE_PREFIX = 'blutbild-';

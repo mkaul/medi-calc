@@ -206,6 +206,9 @@ try {
     browser.problems.length = 0;
     await browser.open(base + page);
     step(await browser.waitFor(`!!document.querySelector('h1, header, main, canvas')`, 10000), `${page}: lädt offline`);
+    // Everything comes from the SW cache here — the boot loader must not wait
+    // for its 5 s safety net (style.css onload raced the handler, see blutbild.html).
+    step(await browser.waitFor(`!document.getElementById('boot-loader')`, 2000), `${page}: kein Wartekringel offline`);
     if (page === 'data.html' && !GENERIC) step(await browser.waitFor(`MediModules.all().length > 0 && document.querySelectorAll('.tab').length > 5`, 10000), 'data.html: private Module offline verfügbar');
     if (LIBS[page]) step(await browser.waitFor(LIBS[page], 30000), `${page}: Bibliotheken offline verfügbar`);
     await sleep(500);
