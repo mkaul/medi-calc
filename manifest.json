@@ -2,7 +2,7 @@
   "name": "MediCalc",
   "short_name": "MediCalc",
   "description": "MediCalc – Blutbild, Medikations-Plan, Zeitreihen, MediCalc, Spinnennetz und Befund: sechs clientseitige Gesundheits-Tools, offline-fähig.",
-  "version": "7.0.1",
+  "version": "7.1.0",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait-primary",

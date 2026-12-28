@@ -19,7 +19,7 @@
 // Versioning: `npm run bump` changes APP_VERSION here AND "version" in
 // manifest.json; `npm run check` verifies both and the precache list.
 
-const APP_VERSION = '7.0.1';
+const APP_VERSION = '7.1.0';
 // Only caches with this prefix belong to this app — other apps on the same
 // origin (e.g. on the same GitHub Pages host) keep theirs.
 const CACHE_PREFIX = 'blutbild-';
@@ -116,10 +116,20 @@ const AI_FETCH_TIMEOUT_MS = 60000;
 // itself ever actually failing/retrying).
 const INSTALL_FETCH_TIMEOUT_MS = 15000;
 
-function fetchWithTimeout(request, timeoutMs = FETCH_TIMEOUT_MS) {
+// `cancel` (optional AbortSignal) aborts the request early — including the
+// body still being read, e.g. by cache.put().
+function fetchWithTimeout(request, timeoutMs = FETCH_TIMEOUT_MS, cancel) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  const onCancel = () => controller.abort();
+  if (cancel) {
+    if (cancel.aborted) controller.abort();
+    else cancel.addEventListener('abort', onCancel, { once: true });
+  }
+  return fetch(request, { signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+    if (cancel) cancel.removeEventListener('abort', onCancel);
+  });
 }
 
 // Safari refuses to render a navigation answered with a response that was
@@ -182,8 +192,16 @@ self.addEventListener('activate', event => {
 // same URL therefore share ONE download,
 // which is written to the cache completely before anyone is answered from
 // it. Network errors and 5xx answers are retried (with a short pause).
+//
+// The browser switches to a new version only once this worker has no pending
+// events — an 8 MB download in flight (or stalled, up to 3 × 60 s) would keep
+// the "Update" button waiting. update.js therefore sends 'cancelDownloads'
+// to the running worker when it activates a new version: the downloads in
+// flight at that moment are aborted (nothing half-done is cached; the new
+// version simply downloads them again when needed).
 const CDN_MAX_ATTEMPTS = 3;
 const cdnInflight = new Map();
+let cdnCancel = new AbortController();
 
 function cdnFetchAndCache(request) {
   // Mode is part of the key: an opaque (no-cors) result must not be handed
@@ -191,12 +209,14 @@ function cdnFetchAndCache(request) {
   const key = `${request.mode} ${request.url}`;
   if (cdnInflight.has(key)) return cdnInflight.get(key);
 
+  const cancel = cdnCancel.signal;
   const download = (async () => {
     let lastError;
     for (let attempt = 1; attempt <= CDN_MAX_ATTEMPTS; attempt++) {
       if (attempt > 1) await new Promise(r => setTimeout(r, 1500 * (attempt - 1)));
+      if (cancel.aborted) throw new Error('Download abgebrochen (App-Update)');
       try {
-        const response = await fetchWithTimeout(request, CDN_FETCH_TIMEOUT_MS);
+        const response = await fetchWithTimeout(request, CDN_FETCH_TIMEOUT_MS, cancel);
         // CDNs answer 503 now and then (docs.opencv.org did regularly) —
         // transient, a moment later the same request succeeds. Retry before
         // handing the error to the page.
@@ -330,7 +350,11 @@ self.addEventListener('fetch', event => {
 });
 
 // ── Message: force-update trigger from the app ────────────────────────────────
+// 'skipWaiting' goes to the new (waiting) worker, 'cancelDownloads' to the
+// running one — see cdnFetchAndCache. A fresh controller afterwards: should
+// the switch not happen after all, later downloads still work.
 self.addEventListener('message', event => {
   if (event.data === 'skipWaiting') self.skipWaiting();
+  if (event.data === 'cancelDownloads') { cdnCancel.abort(); cdnCancel = new AbortController(); }
 });
 

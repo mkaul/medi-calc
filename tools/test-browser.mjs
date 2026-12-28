@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // End-to-end test in headless Chrome against a temporary copy of the app
-// (adapted from the offline-app template). One browser profile, three phases:
+// (adapted from the offline-app template). One browser profile, five phases:
 //
 //   1. ONLINE   every page loads without console errors; the CDN scripts
 //               (Chart.js, Clipper, OpenCV) end up in the service worker's
@@ -12,6 +12,10 @@
 //   3. UPDATE   server back with a bumped version: the new version installs
 //               but WAITS (no silent switch on reload), the menu offers it,
 //               the Update button activates it; data and CDN cache survive
+//   4. UPDATE-BUTTON  the button itself finds, installs and activates a new version
+//   5. UPDATE WÄHREND DOWNLOAD  the running worker still has a CDN download
+//               in flight (held via DevTools): the switch must not wait for
+//               it (sw.js 'cancelDownloads') — it used to hang at „Installiere …“
 //
 //   Zwei Varianten (npm run test:browser führt beide aus):
 //     node tools/test-browser.mjs            mit config-user.js + private/ (falls vorhanden)
@@ -78,9 +82,11 @@ async function launch(extraArgs = []) {
   let nextId = 0;
   const pending = new Map();
   const problems = [];
+  const events = [];  // raw CDP events of attached service-worker sessions (phase 5)
   ws.addEventListener('message', e => {
     const msg = JSON.parse(e.data);
     if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
+    if (msg.method && msg.method.startsWith('Fetch.')) events.push(msg);
     if (msg.method === 'Runtime.exceptionThrown') problems.push(msg.params.exceptionDetails.exception?.description?.split('\n')[0] || msg.params.exceptionDetails.text);
     if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') problems.push(msg.params.args.map(a => a.value ?? a.description).join(' ').slice(0, 200));
   });
@@ -113,7 +119,18 @@ async function launch(extraArgs = []) {
   const close = async () => { ws.close(); proc.kill(); await new Promise(r => proc.once('exit', r)); };
   // Browser HTTP cache only — Cache Storage (the service worker's) stays.
   const clearHttpCache = () => send('Network.clearBrowserCache', {}, sessionId);
-  return { evaluate, waitFor, open, close, clearHttpCache, problems };
+  // Holds every network request the service worker itself makes to a URL
+  // matching urlPattern — its fetch event then stays pending, like a slow
+  // or stalled download. Resolves to a function telling whether one was held.
+  const holdServiceWorkerFetches = async urlPattern => {
+    const { targetInfos } = await send('Target.getTargets');
+    for (const t of targetInfos.filter(t => t.type === 'service_worker')) {
+      const { sessionId: swSession } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      await send('Fetch.enable', { patterns: [{ urlPattern }] }, swSession);
+    }
+    return () => events.some(m => m.method === 'Fetch.requestPaused');
+  };
+  return { evaluate, waitFor, open, close, clearHttpCache, holdServiceWorkerFetches, problems };
 }
 
 let failures = 0;
@@ -230,7 +247,7 @@ try {
   await writeFile(manifestFile, (await readFile(manifestFile, 'utf8')).replace(`"version": "${v1}"`, `"version": "${v2}"`));
   server = await startServer({ root, port, quiet: true });
   browser = await launch();
-  const shownVersion = `document.getElementById('start-version')?.textContent || ''`;
+  const shownVersion = `(document.getElementById('start-version')?.textContent || '')`;  // parenthesised: used as `${shownVersion} === …`
   await browser.open(base + 'index.html');
   await browser.evaluate(`navigator.serviceWorker.getRegistration().then(r => r.update())`).catch(() => {});
   step(await browser.waitFor(`navigator.serviceWorker.getRegistration().then(r => !!r.waiting)`, 30000), 'Neue Version installiert und wartet');
@@ -259,6 +276,28 @@ try {
   await browser.evaluate(`document.getElementById('btn-update').click()`);
   await sleep(500);
   step(await browser.waitFor(`${shownVersion} === 'v${v3}'`, 45000), `Update-Button: geprüft, installiert, neu geladen in v${v3}`);
+
+  // ── 5. Update while the running worker still downloads ────────────────────
+  // The browser activates a new version only once the running worker has no
+  // pending fetch events; a CDN download in flight (OpenCV, 8 MB) used to
+  // leave the button stuck at „Installiere …“. The download is held via
+  // DevTools so it can't finish by itself during the test.
+  const v4 = v3.replace(/\d+$/, n => Number(n) + 1);
+  console.log(`— Phase 5: Update ${v3} → ${v4} während ein Download läuft`);
+  await browser.waitFor(`navigator.serviceWorker.getRegistration().then(r => !!r.active && !r.installing && !r.waiting)`, 10000);
+  const held = await browser.holdServiceWorkerFetches('*e2e-haengender-download*');
+  browser.evaluate(`fetch('https://cdn.jsdelivr.net/npm/e2e-haengender-download@1.0.0/x.js', { mode: 'cors' }).catch(() => {})`).catch(() => {});
+  for (let t = 0; t < 5000 && !held(); t += 100) await sleep(100);
+  step(held(), 'Gegenprobe: Download des laufenden Workers hängt');
+  await writeFile(swFile, (await readFile(swFile, 'utf8')).replace(`APP_VERSION = '${v3}'`, `APP_VERSION = '${v4}'`));
+  await writeFile(manifestFile, (await readFile(manifestFile, 'utf8')).replace(`"version": "${v3}"`, `"version": "${v4}"`));
+  await browser.evaluate(`document.getElementById('btn-update').click()`);
+  await sleep(500);
+  // Without 'cancelDownloads' Chrome stayed at „Aktiviere …“ for over
+  // 29 s (in practice: until the download ends); with it ~3 s incl. install.
+  const switched = await browser.waitFor(`${shownVersion} === 'v${v4}'`, 10000);
+  const label = switched ? '' : ' – Button: ' + await browser.evaluate(`document.getElementById('btn-update')?.textContent`).catch(() => '?');
+  step(switched, `Update trotz laufendem Download: neu geladen in v${v4}${label}`);
 } catch (err) {
   console.error(err);
   failures++;

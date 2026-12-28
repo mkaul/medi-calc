@@ -86,9 +86,23 @@
     });
   }
 
-  function applyWaitingWorker(worker) {
+  // The switch (→ controllerchange → reload) happens only once the running
+  // worker has no pending fetch events. A download in flight there (e.g.
+  // OpenCV, 8 MB) used to leave the button stuck at "Installiere …": the
+  // running worker is now asked to abort its downloads first. A running
+  // version without that handler (or a slow AI request) can still delay the
+  // switch — the button then says so instead of hanging; the reload follows
+  // automatically, and clicking again re-sends the request.
+  function applyWaitingWorker(reg, worker, btn) {
     updateRequested = true;
+    if (reg.active && reg.active !== worker) reg.active.postMessage('cancelDownloads');
     worker.postMessage('skipWaiting');
+    setButtonLabel(btn, '⏳ Aktiviere …');
+    setTimeout(() => {
+      if (reloading || !btn) return;
+      btn.disabled = false;
+      setButtonLabel(btn, '⏳ Wechsel wartet auf laufende Downloads');
+    }, 8000);
   }
 
   const STATE_CLASSES = ['hbm-update-current', 'hbm-update-offline'];
@@ -120,7 +134,7 @@
 
       // A version the browser already found and installed on its own is
       // waiting — activate it right away, no network needed.
-      if (reg.waiting) { applyWaitingWorker(reg.waiting); return; }
+      if (reg.waiting) { applyWaitingWorker(reg, reg.waiting, btn); return; }
 
       // The actual network check. If this alone doesn't respond within 10s
       // (e.g. genuinely offline), give up cleanly — unless the browser has
@@ -135,7 +149,7 @@
       // Already fully installed and waiting (either from this call finishing
       // fast, or left over from an earlier passive/background check) — just
       // activate it, no separate listener needed.
-      if (reg.waiting) { applyWaitingWorker(reg.waiting); return; }
+      if (reg.waiting) { applyWaitingWorker(reg, reg.waiting, btn); return; }
 
       // A new version is being installed (fetching + caching every precached
       // file with cache-bypass — can legitimately take a while). Wait on the
@@ -144,7 +158,7 @@
       if (installing) {
         setButtonLabel(btn, '⏳ Installiere …');
         await waitForInstalled(installing, 30000);
-        applyWaitingWorker(reg.waiting || installing);
+        applyWaitingWorker(reg, reg.waiting || installing, btn);
         return;
       }
 

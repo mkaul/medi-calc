@@ -17,6 +17,7 @@
     radarEmptyState: document.getElementById('radar-empty-state'),
     radarCanvases: [document.getElementById('radar-canvas-a'), document.getElementById('radar-canvas-b')],
     radarSlider: document.getElementById('radar-slider'),
+    radarPlay: document.getElementById('radar-play'),
     radarDateDisplay: document.getElementById('radar-date-display'),
     radarDateMin: document.getElementById('radar-date-min'),
     radarDateMax: document.getElementById('radar-date-max'),
@@ -317,7 +318,44 @@
     nodeTip.style.top = Math.max(4, Math.min(y, window.innerHeight - h - 4)) + 'px';
   }
 
+  // ── Play: from the oldest date, one step every RADAR_PLAY_STEP_MS, stopping
+  // at the newest. Clicking again (or moving the slider by hand) stops it.
+  const RADAR_PLAY_STEP_MS = 3000;
+  let playTimer = null;
+
+  function showDateIndex(i) {
+    state.radarDateIndex = i;
+    DOM.radarSlider.value = i;
+    renderRadarForDate(state.radarSortedDates[i]);
+  }
+
+  function stopPlay() {
+    clearInterval(playTimer);
+    playTimer = null;
+    DOM.radarPlay.textContent = '▶';
+    DOM.radarPlay.title = 'Abspielen: vom ältesten zum jüngsten Datum';
+    DOM.radarPlay.setAttribute('aria-label', 'Abspielen');
+  }
+
+  function startPlay() {
+    const last = state.radarSortedDates.length - 1;
+    if (last < 1) return;
+    showDateIndex(0);
+    DOM.radarPlay.textContent = '⏸';
+    DOM.radarPlay.title = 'Anhalten';
+    DOM.radarPlay.setAttribute('aria-label', 'Anhalten');
+    playTimer = setInterval(() => {
+      const next = state.radarDateIndex + 1;
+      if (next > last) { stopPlay(); return; }
+      showDateIndex(next);
+      if (next === last) stopPlay();
+    }, RADAR_PLAY_STEP_MS);
+  }
+
+  DOM.radarPlay.addEventListener('click', () => (playTimer ? stopPlay() : startPlay()));
+
   DOM.radarSlider.addEventListener('input', () => {
+    if (playTimer) stopPlay();
     state.radarDateIndex = parseInt(DOM.radarSlider.value, 10);
     renderRadarForDate(state.radarSortedDates[state.radarDateIndex]);
   });

@@ -22,6 +22,7 @@ const DEV_FILES = new Set([
   'package.json', 'package-lock.json', 'sw.js', '.gitignore', '.DS_Store',
   'bloodwork.json',  // reference data the Männer-Referenzbereiche were taken from, not loaded at runtime
   'fonts/OFL.txt',   // font license, shipped alongside but not needed offline
+  'LICENSE',         // project license, not loaded by the app
 ]);
 // Persönliche Dateien: nicht im Repository (.gitignore), optional vorgeladen
 // (sw.js → OPTIONAL_PRECACHE_URLS).
@@ -98,6 +99,7 @@ export async function runPrivacyCheck(root) {
   });
   const files = (await walk(root, root, new Set(['.git', 'node_modules']))).filter(rel => !ignored(rel));
   for (const rel of files) {
+    if (rel === 'LICENSE') continue;  // the copyright notice names the author on purpose
     if (!TEXT_EXT.has(path.extname(rel).toLowerCase())) continue;
     const lines = (await readFile(path.join(root, rel), 'utf8')).split(/\r?\n/);
     lines.forEach((line, i) => {
